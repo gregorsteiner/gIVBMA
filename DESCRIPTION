@@ -1,11 +1,38 @@
 Package: gIVBMA
-Title: What the Package Does (One Line, Title Case)
-Version: 0.0.0.9000
-Authors@R: 
-    person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
-Description: What the package does (one paragraph).
-License: `use_mit_license()`, `use_gpl3_license()` or friends to pick a
-    license
+Title: Bayesian Model Averaging in Instrumental Variable Models
+Version: 0.1.0
+Authors@R: c(
+    person("Gregor", "Steiner", , "gregor.steiner@warwick.ac.uk", role = c("aut", "cre", "cph")),
+    person("Mark", "Steel", role = "ctb")
+  )
+Description: Implements gIVBMA (Steiner and Steel, 2026), a Bayesian model
+    averaging procedure for structural instrumental variable models. The
+    method averages over sets of instruments and covariates in the outcome
+    and treatment equations, which allows for data-driven selection of valid
+    and relevant instruments and provides robustness against invalid
+    instruments. It uses scale-invariant g-priors, inverse Wishart or
+    Cholesky-based priors on the structural covariance, and supports
+    Gaussian, Poisson-log-normal and Beta-logistic outcomes and treatments.
+    Posterior inclusion probabilities, posterior probabilities of being an
+    instrument, Rao-Blackwellised treatment effect posteriors and a range of
+    plots are provided. This is an R port of the 'Julia' package 'gIVBMA.jl'.
+License: MIT + file LICENSE
+URL: https://github.com/gregorsteiner/gIVBMA
+BugReports: https://github.com/gregorsteiner/gIVBMA/issues
+Depends: 
+    R (>= 4.1)
+Imports:
+    Formula,
+    ggplot2 (>= 3.5.0),
+    stats,
+    utils
+Suggests:
+    knitr,
+    rmarkdown,
+    testthat (>= 3.0.0)
+VignetteBuilder: knitr
+Config/testthat/edition: 3
 Encoding: UTF-8
+LazyData: true
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3

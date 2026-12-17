@@ -1,0 +1,350 @@
+---
+title: "Getting started with gIVBMA"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with gIVBMA}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 4.2,
+  out.width = "100%",
+  dpi = 96
+)
+```
+
+Instrumental variable (IV) methods are a common approach for estimating causal
+effects in the presence of unobserved confounding. However, in practice it is
+often unclear which of the available variables are valid instruments and which
+covariates belong in the model. The gIVBMA package implements the Bayesian
+model averaging approach of Steiner and Steel (2026), which addresses both
+problems jointly. We average over all combinations of an outcome model $L$ and
+a treatment model $M$, each containing a subset of the candidate variables. A
+candidate that is included in $M$ but excluded from $L$ acts as a valid and
+relevant instrument in that model. Thus, the data inform which variables are
+used as instruments, and the treatment effect estimates account for the
+uncertainty about this choice.
+
+This vignette illustrates the main functionality of the package with the
+empirical example from Section 7.1 of the paper.
+
+```{r setup}
+library(gIVBMA)
+```
+
+## Geography or institutions?
+
+Carstensen and Gundlach (2006) show that geographic factors such as disease
+ecology, in particular malaria prevalence, have a substantial negative effect
+on income. Following DiTraglia (2016), we regress the logarithm of real GDP per
+capita in 1995 (`lngdpc`) on the quality of institutions (`rule`), an average
+governance indicator, and on the fraction of the population at risk of malaria
+transmission in 1994 (`malfal`). Both variables are likely endogenous.
+
+The dataset contains 44 countries and nine potential instruments: historical
+settler mortality (`lnmort`), malaria transmission stability (`maleco`), winter
+frost (`frost`), the maximum temperature during peak humidity (`humid`),
+distance from the equator (`latitude`), the proportions of Western Europeans
+and English speakers (`eurfrac` and `engfrac`), proximity to the coast
+(`coast`), and the predicted trade share (`trade`). Settler mortality and
+malaria ecology are very plausibly exogenous, but there is uncertainty about
+the exogeneity of all other potential instruments.
+
+```{r data}
+data(carstensen_gundlach)
+head(carstensen_gundlach)
+```
+
+## Fitting the model
+
+The model is specified through a formula with two parts separated by `|`. The
+first part contains the outcome and the endogenous variables, which are always
+included in the outcome model. The second part lists the candidates, each of
+which can enter the outcome model, the treatment model, both, or neither.
+
+The variable `rule` is approximately Gaussian. In contrast, `malfal` is a
+proportion, so we model it with a Beta distribution (`"BL"`, for
+Beta-logistic) through its latent Gaussian representation. Several countries
+have recorded `malfal` values of exactly 0 or 1, which are incompatible with
+the Beta distribution. As in the paper, we treat these as set observations
+(Fernández and Steel, 1999) in $(0, 0.0005)$ and $(0.9995, 1)$, respectively,
+and draw their values in an additional step. `givbma()` does this
+automatically. We use the hyper-g/n prior on the regression coefficients and
+run the sampler for 10,000 iterations, discarding the first 2,000 as burn-in.
+
+```{r fit}
+set.seed(2026)
+fit <- givbma(
+  lngdpc ~ rule + malfal |
+    maleco + lnmort + frost + humid + latitude + eurfrac + engfrac + coast + trade,
+  data = carstensen_gundlach,
+  dist = c("gaussian", "gaussian", "BL"),
+  g_prior = "hyper-g/n",
+  iter = 10000, burn = 2000,
+  progress = FALSE
+)
+fit |> summary()
+```
+
+```{r numbers, include = FALSE}
+f2 <- function(x) formatC(x, format = "f", digits = 2)
+eff <- summary(fit)$effects
+pp <- pip(fit, sort = "none")
+rownames(pp) <- pp$variable
+ni <- n_instruments(fit)
+```
+
+The summary first reports the treatment effects: the Rao-Blackwellised
+posterior mean, the posterior standard deviation, and the 95% credible
+interval. It then lists the posterior inclusion probabilities (PIP) of each
+candidate in the outcome model ($\text{PIP}_L$) and the treatment model
+($\text{PIP}_M$), and the posterior probability that the candidate is an
+instrument, i.e. that it is included in $M$ but not in $L$.
+
+## Which variables are instruments?
+
+All outcome PIPs are very low, so none of the candidates appears to have a
+direct effect on income. In contrast, four candidates are included in the
+treatment model with high probability, which indicates strong support for
+overidentification. In particular, `maleco` and `lnmort` are valid and relevant
+instruments, as expected, while `humid` and `coast` are valid and highly
+relevant as well. This is in line with Table 3 of the paper.
+
+`pip()` gives more detail. In addition to the two inclusion probabilities, it
+splits the posterior mass of each candidate over its four possible roles: an
+instrument (in $M$ only), in both models, in the outcome model only, or
+excluded from both. The four probabilities sum to one, and the printed output
+shows the most likely role.
+
+```{r pip}
+pip(fit)
+```
+
+The remaining candidates are mostly excluded from both models. Only `eurfrac`
+and `trade` enter the treatment model with non-negligible probability
+(`r f2(pp["eurfrac", "PIP_M"])` and `r f2(pp["trade", "PIP_M"])`,
+respectively), and when they do, they almost always act as instruments. The
+figure below displays the role probabilities.
+
+```{r plot-instruments}
+plot(fit, type = "instruments")
+```
+
+Alternatively, we can plot the inclusion probabilities in the two models side
+by side.
+
+```{r plot-pip}
+plot(fit, type = "pip")
+```
+
+## How many instruments?
+
+With two endogenous variables, the treatment effects are identified in the
+"classical" sense only if there are at least two valid and relevant
+instruments. `n_instruments()` compares the prior and posterior distributions of
+the number of instruments $N_Z$, i.e. the number of candidates included in $M$
+but not in $L$.
+
+```{r ninst}
+n_instruments(fit)
+plot(fit, type = "n_instruments")
+```
+
+The prior implied by our model space prior declines geometrically in $N_Z$ and
+puts a probability of `r f2(ni$p_unidentified[["prior"]])` on fewer than two
+instruments. In contrast, the posterior puts essentially all its mass on four
+or more instruments. Thus, the data strongly support identification, and in
+fact overidentification.
+
+## Treatment effects
+
+`rbw()` returns the Rao-Blackwellised marginal posterior of each treatment
+effect. This is a mixture of normal distributions with one component per
+draw, which is smoother than a kernel density estimate based on the draws
+themselves.
+
+```{r rbw}
+post <- rbw(fit)
+post
+quantile(post, c(0.05, 0.95))
+plot(fit)
+```
+
+The posterior means are `r f2(eff["rule", "mean"])` for `rule` and
+`r f2(eff["malfal", "mean"])` for `malfal`. Thus, better institutions increase
+income, while a higher prevalence of malaria decreases it, and both 95%
+credible intervals exclude zero. These estimates are in line with those of
+DiTraglia (2016), whose point estimates for `rule` and `malfal` lie between
+0.81 and 0.97 and between -1.16 and -0.90, respectively, depending on the
+instrument set used.
+
+## Endogeneity
+
+The degree of endogeneity is captured by the covariances between the outcome
+error and the two treatment errors, $\sigma_{12}$ for `rule` and $\sigma_{13}$
+for `malfal`. Both are zero if the treatments are exogenous.
+
+```{r endogeneity}
+plot(fit, type = "endogeneity")
+```
+
+```{r endo-numbers, include = FALSE}
+ci <- function(x) {
+  q <- quantile(x, c(0.025, 0.975))
+  sprintf("[%s, %s]", f2(q[1]), f2(q[2]))
+}
+sigma_12 <- fit$draws$Sigma[1, 2, ]
+sigma_13 <- fit$draws$Sigma[1, 3, ]
+```
+
+The posteriors of both covariances concentrate near zero, with 95% credible
+intervals of `r ci(sigma_12)` for $\sigma_{12}$ and `r ci(sigma_13)` for
+$\sigma_{13}$. This agrees with Table 3 of the paper. Thus, the gIVBMA results
+are similar to those of naive BMA on the outcome equation alone, although the
+gIVBMA credible intervals in the paper are slightly narrower, reflecting the
+borrowing of strength from the treatment equation.
+
+Alternatively, `plot(fit, type = "endogeneity", measure = "ratio")` shows the
+elements of the rescaled vector $\Sigma_{xx}^{-1}\sigma_{yx}$, which reduces
+to the covariance ratio $\sigma_{yx}/\sigma_{xx}$ with a single endogenous
+variable.
+
+## Prior choices
+
+The `g_prior` argument chooses between the adapted benchmark (BRIC) prior of
+Fernández et al. (2001), which fixes $g_L$ and $g_M$ at values that depend on
+the sample size and the number of candidates, and the hyper-g/n prior of Liang
+et al. (2008), which puts a hyperprior on both. The `cov_prior` argument
+chooses between an inverse Wishart prior on the covariance matrix and the more
+flexible Cholesky-based prior of Lopes and Polson (2014). Under the latter,
+`omega_a` is the prior variance of the scaled covariance $a$, and smaller
+values express a stronger prior belief in exogeneity. As in the paper, we
+compare our main specification with the Cholesky-based prior with
+$\omega_a = 0.1$. In addition, we fit the model with the BRIC prior.
+
+```{r priors}
+set.seed(2026)
+fit_chol <- givbma(
+  lngdpc ~ rule + malfal |
+    maleco + lnmort + frost + humid + latitude + eurfrac + engfrac + coast + trade,
+  data = carstensen_gundlach,
+  dist = c("gaussian", "gaussian", "BL"),
+  g_prior = "hyper-g/n", cov_prior = "Cholesky", omega_a = 0.1,
+  iter = 10000, burn = 2000, progress = FALSE
+)
+set.seed(2026)
+fit_bric <- givbma(
+  lngdpc ~ rule + malfal |
+    maleco + lnmort + frost + humid + latitude + eurfrac + engfrac + coast + trade,
+  data = carstensen_gundlach,
+  dist = c("gaussian", "gaussian", "BL"),
+  g_prior = "BRIC",
+  iter = 10000, burn = 2000, progress = FALSE
+)
+rbind(
+  "hyper-g/n, IW" = coef(fit),
+  "hyper-g/n, Cholesky" = coef(fit_chol),
+  "BRIC, IW" = coef(fit_bric)
+)
+```
+
+The treatment effect estimates are very similar across the three
+specifications. The choice of $g$ mainly affects the inclusion probabilities.
+
+```{r priors-pip}
+pip_hyper <- pip(fit, sort = "none")
+pip_bric <- pip(fit_bric, sort = "none")
+data.frame(
+  variable = pip_hyper$variable,
+  round(cbind(PIP_L_hyper = pip_hyper$PIP_L, PIP_L_BRIC = pip_bric$PIP_L,
+              PIP_M_hyper = pip_hyper$PIP_M, PIP_M_BRIC = pip_bric$PIP_M), 2)
+)
+apply(as.data.frame(fit)[c("g_L", "g_M")], 2, median)
+```
+
+The posterior medians of $g_L$ and $g_M$ show that the hyper-g/n prior tends
+to yield a larger $g$ in the outcome model and a smaller $g$ in the treatment
+model than the fixed values of the BRIC prior (here $g_L = 144$ and
+$g_M = 100$). This leads to lower outcome PIPs and higher treatment PIPs,
+respectively.
+
+## Fixed instruments
+
+If some variables are known to be valid instruments, we can supply them in a
+third part of the formula. These variables can then only enter the treatment
+model. In our example, settler mortality and malaria ecology are very
+plausibly exogenous, so we treat them as fixed instruments.
+
+```{r fixed}
+set.seed(2026)
+fit_fixed <- givbma(
+  lngdpc ~ rule + malfal |
+    frost + humid + latitude + eurfrac + engfrac + coast + trade |
+    maleco + lnmort,
+  data = carstensen_gundlach,
+  dist = c("gaussian", "gaussian", "BL"),
+  g_prior = "hyper-g/n",
+  iter = 10000, burn = 2000, progress = FALSE
+)
+summary(fit_fixed)
+```
+
+The results are essentially unchanged. This is not surprising, as both
+variables were already used as instruments with probability close to one.
+With a single endogenous variable, `two_comp = TRUE` replaces the g-prior in
+the treatment model by the two-component prior of Zhang et al. (2016), which
+uses a separate $g$ for the fixed instruments.
+
+## Convergence
+
+Trace plots of the treatment effects, the model sizes, the number of
+instruments, and the hyperparameters help to assess convergence.
+
+```{r trace, fig.height = 7}
+plot(fit, type = "trace")
+```
+
+## Customising plots
+
+All plots are `ggplot` objects built with `theme_givbma()`, so they can be
+modified with the usual ggplot2 tools.
+
+```{r custom}
+plot(fit, type = "pip") +
+  ggplot2::labs(title = "Inclusion probabilities, Carstensen and Gundlach data")
+```
+
+## References
+
+Carstensen, K. and Gundlach, E. (2006). The primacy of institutions
+reconsidered: Direct income effects of malaria prevalence. *The World Bank
+Economic Review*, 20(3), 309--339.
+
+DiTraglia, F. J. (2016). Using invalid instruments on purpose: Focused moment
+selection and averaging for GMM. *Journal of Econometrics*, 195(2), 187--208.
+
+Fernández, C., Ley, E. and Steel, M. F. J. (2001). Benchmark priors for
+Bayesian model averaging. *Journal of Econometrics*, 100(2), 381--427.
+
+Fernández, C. and Steel, M. F. J. (1999). Multivariate Student-t regression
+models: Pitfalls and inference. *Biometrika*, 86(1), 153--167.
+
+Liang, F., Paulo, R., Molina, G., Clyde, M. A. and Berger, J. O. (2008).
+Mixtures of g priors for Bayesian variable selection. *Journal of the American
+Statistical Association*, 103(481), 410--423.
+
+Lopes, H. F. and Polson, N. G. (2014). Bayesian instrumental variables: Priors
+and likelihoods. *Econometric Reviews*, 33(1--4), 100--121.
+
+Steiner, G. and Steel, M. (2026). Bayesian model averaging in causal
+instrumental variable models. *Journal of Applied Econometrics*, 41(5),
+669--683.
+
+Zhang, H., Huang, X., Gan, J., Karmaus, W. and Sabo-Attwood, T. (2016). A
+two-component g-prior for variable selection. *Bayesian Analysis*, 11(2),
+353--380.

@@ -1,0 +1,15 @@
+bibentry(
+  bibtype = "Article",
+  title = "Bayesian Model Averaging in Causal Instrumental Variable Models",
+  author = c(person("Gregor", "Steiner"), person("Mark", "Steel")),
+  journal = "Journal of Applied Econometrics",
+  year = "2026",
+  volume = "41",
+  number = "5",
+  pages = "669--683",
+  textVersion = paste(
+    "Steiner, G. and Steel, M. (2026).",
+    "Bayesian Model Averaging in Causal Instrumental Variable Models.",
+    "Journal of Applied Econometrics, 41(5), 669-683."
+  )
+)
