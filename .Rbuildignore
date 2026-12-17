@@ -10,3 +10,4 @@
 ^docs$
 ^pkgdown$
 ^Rplots\.pdf$
+^gIVBMA-vignette\.pdf$

@@ -1,5 +1,9 @@
 # gIVBMA
 
+<!-- badges: start -->
+[![R-CMD-check](https://github.com/gregorsteiner/gIVBMA/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/gregorsteiner/gIVBMA/actions/workflows/R-CMD-check.yaml)
+<!-- badges: end -->
+
 Bayesian model averaging in instrumental variable models, in R.
 
 gIVBMA averages over which candidate variables enter the outcome equation and
